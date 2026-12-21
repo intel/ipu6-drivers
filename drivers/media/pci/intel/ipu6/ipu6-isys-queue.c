@@ -566,9 +566,12 @@ static void return_buffers(struct ipu6_isys_queue *aq,
 
 static void ipu6_isys_stream_cleanup(struct ipu6_isys_video *av)
 {
+	struct ipu6_isys_stream *stream = av->stream;
+
 	video_device_pipeline_stop(&av->vdev);
-	ipu6_isys_put_stream(av->stream);
-	av->stream = NULL;
+	/* Unpublish before the slot can be reused by another capture node. */
+	WRITE_ONCE(av->stream, NULL);
+	ipu6_isys_put_stream(stream);
 }
 
 static int start_streaming(struct vb2_queue *q, unsigned int count)
