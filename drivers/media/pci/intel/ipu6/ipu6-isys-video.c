@@ -24,6 +24,7 @@
 #include <media/media-entity.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-dev.h>
+#include <media/v4l2-event.h>
 #include <media/v4l2-fh.h>
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-subdev.h>
@@ -1141,6 +1142,15 @@ out_media_entity_stop_streaming_firmware:
 	return ret;
 }
 
+static int ipu6_isys_vidioc_subscribe_event(struct v4l2_fh *fh,
+					    const struct v4l2_event_subscription *sub)
+{
+	if (sub->type != V4L2_EVENT_FRAME_SYNC || sub->id)
+		return -EINVAL;
+
+	return v4l2_event_subscribe(fh, sub, 10, NULL);
+}
+
 static const struct v4l2_ioctl_ops ipu6_v4l2_ioctl_ops = {
 	.vidioc_querycap = ipu6_isys_vidioc_querycap,
 	.vidioc_enum_fmt_vid_cap = ipu6_isys_vidioc_enum_fmt,
@@ -1161,6 +1171,8 @@ static const struct v4l2_ioctl_ops ipu6_v4l2_ioctl_ops = {
 	.vidioc_streamon = vb2_ioctl_streamon,
 	.vidioc_streamoff = vb2_ioctl_streamoff,
 	.vidioc_expbuf = vb2_ioctl_expbuf,
+	.vidioc_subscribe_event = ipu6_isys_vidioc_subscribe_event,
+	.vidioc_unsubscribe_event = v4l2_event_unsubscribe,
 };
 
 static const struct media_entity_operations entity_ops = {
@@ -1332,7 +1344,7 @@ int ipu6_isys_setup_video(struct ipu6_isys_video *av,
 		return ret;
 	}
 
-	av->stream = ipu6_isys_get_stream(av, asd);
+	WRITE_ONCE(av->stream, ipu6_isys_get_stream(av, asd));
 	if (!av->stream) {
 		video_device_pipeline_stop(&av->vdev);
 		dev_err(dev, "no available stream for firmware\n");

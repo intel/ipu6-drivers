@@ -610,10 +610,21 @@ void ipu6_isys_csi2_sof_event_by_stream(struct ipu6_isys_stream *stream)
 	struct v4l2_event ev = {
 		.type = V4L2_EVENT_FRAME_SYNC,
 	};
+	unsigned int i;
 
 	ev.id = stream->vc;
 	ev.u.frame_sync.frame_sequence = atomic_fetch_inc(&stream->sequence);
 	v4l2_event_queue(vdev, &ev);
+
+	/* The capture node identifies the stream, so no VC is needed there. */
+	ev.id = 0;
+	for (i = 0; i < NR_OF_CSI2_SRC_PADS; i++) {
+		struct ipu6_isys_video *av = &csi2->av[i];
+
+		/* av->stream is only set while av is part of a running stream. */
+		if (READ_ONCE(av->stream) == stream)
+			v4l2_event_queue(&av->vdev, &ev);
+	}
 
 	dev_dbg(dev, "sof_event::csi2-%i sequence: %i, vc: %d\n",
 		csi2->port, ev.u.frame_sync.frame_sequence, stream->vc);
