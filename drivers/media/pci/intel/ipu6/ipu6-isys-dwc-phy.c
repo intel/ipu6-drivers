@@ -288,11 +288,15 @@ static const struct dwc_dphy_freq_range freqranges[DPHY_FREQ_RANGE_NUM] = {
 
 static u16 get_hsfreq_by_mbps(u32 mbps)
 {
-	unsigned int i = DPHY_FREQ_RANGE_NUM;
+	int i;
 
-	while (i--) {
-		if (freqranges[i].default_mbps == mbps ||
-		    (mbps >= freqranges[i].min && mbps <= freqranges[i].max))
+	for (i = DPHY_FREQ_RANGE_NUM - 1; i >= 0; i--) {
+		if (freqranges[i].default_mbps == mbps)
+			return i;
+	}
+
+	for (i = DPHY_FREQ_RANGE_NUM - 1; i >= 0; i--) {
+		if (mbps >= freqranges[i].min && mbps <= freqranges[i].max)
 			return i;
 	}
 
@@ -344,8 +348,8 @@ static int ipu6_isys_dwc_phy_config(struct ipu6_isys *isys,
 	dwc_dphy_ifc_write_mask(isys, phy_id, 0xe3,
 				(osc_freq_target >> 8) & 0xf, 0, 4);
 
-	if (mbps < 1500) {
-		/* deskew_polarity_rw, for < 1.5Gbps */
+	if (mbps <= 1500) {
+		/* deskew_polarity_rw, for <= 1.5Gbps */
 		dwc_dphy_ifc_write_mask(isys, phy_id, 0x8, 0x1, 5, 1);
 	}
 
