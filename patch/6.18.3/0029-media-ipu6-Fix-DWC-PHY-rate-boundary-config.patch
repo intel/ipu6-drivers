@@ -1,0 +1,50 @@
+From 4aa2a042eb971b66288300d4d0f778de20d30a28 Mon Sep 17 00:00:00 2001
+From: Pengpeng He <pengpengx.he@intel.com>
+Date: Tue, 22 Dec 2026 15:54:29 +0800
+Subject: [PATCH] media: ipu6: Fix DWC PHY rate boundary config
+
+Prefer exact default_mbps matches before checking overlapping
+supported ranges. HAS lists 1500 Mbps with hsfreqrange 0x2c,
+and the 1.5-Gbps startup example uses that setting. A descending
+range-first scan otherwise selects the 1550-Mbps entry (0x3d),
+whose range also includes 1500 Mbps.
+
+Signed-off-by: hepengpx <pengpengx.he@intel.com>
+---
+ drivers/media/pci/intel/ipu6/ipu6-isys-dwc-phy.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/media/pci/intel/ipu6/ipu6-isys-dwc-phy.c b/drivers/media/pci/intel/ipu6/ipu6-isys-dwc-phy.c
+index db2874843453..85fa51520745 100644
+--- a/drivers/media/pci/intel/ipu6/ipu6-isys-dwc-phy.c
++++ b/drivers/media/pci/intel/ipu6/ipu6-isys-dwc-phy.c
+@@ -291,8 +291,13 @@ static u16 get_hsfreq_by_mbps(u32 mbps)
+ 	unsigned int i = DPHY_FREQ_RANGE_NUM;
+
+ 	while (i--) {
+-		if (freqranges[i].default_mbps == mbps ||
+-		    (mbps >= freqranges[i].min && mbps <= freqranges[i].max))
++		if (freqranges[i].default_mbps == mbps)
++			return i;
++	}
++
++	i = DPHY_FREQ_RANGE_NUM;
++	while (i--) {
++		if (mbps >= freqranges[i].min && mbps <= freqranges[i].max)
+ 			return i;
+ 	}
+
+@@ -344,8 +349,8 @@ static int ipu6_isys_dwc_phy_config(struct ipu6_isys *isys,
+ 	dwc_dphy_ifc_write_mask(isys, phy_id, 0xe3,
+ 				(osc_freq_target >> 8) & 0xf, 0, 4);
+
+-	if (mbps < 1500) {
+-		/* deskew_polarity_rw, for < 1.5Gbps */
++	if (mbps <= 1500) {
++		/* deskew_polarity_rw, for <= 1.5Gbps */
+ 		dwc_dphy_ifc_write_mask(isys, phy_id, 0x8, 0x1, 5, 1);
+ 	}
+
+--
+2.43.0
+
