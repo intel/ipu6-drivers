@@ -1139,7 +1139,7 @@ static int gc5035_otp_read_data(struct gc5035 *gc5035, u16 bit_addr, u8 *data,
 				size_t length)
 {
 	size_t i;
-	int ret;
+	int ret, done;
 
 	if (WARN_ON(bit_addr % 8))
 		return -EINVAL;
@@ -1179,9 +1179,10 @@ static int gc5035_otp_read_data(struct gc5035 *gc5035, u16 bit_addr, u8 *data,
 	}
 
 out_read_done:
-	gc5035_write_reg(gc5035, GC5035_REG_OTP_MODE, GC5035_OTP_READ_DONE);
+	done = gc5035_write_reg(gc5035, GC5035_REG_OTP_MODE,
+				GC5035_OTP_READ_DONE);
 
-	return ret;
+	return ret ?: done;
 }
 
 static int gc5035_read_otp_regs(struct gc5035 *gc5035)
@@ -1427,7 +1428,7 @@ static int gc5035_set_otp_config(struct gc5035 *gc5035)
 {
 	struct device *dev = &gc5035->client->dev;
 	u8 otp_id[GC5035_OTP_ID_SIZE];
-	int ret;
+	int ret, cleanup;
 
 	ret = gc5035_write_array(gc5035, gc5035_otp_init_regs,
 				 ARRAY_SIZE(gc5035_otp_init_regs));
@@ -1446,6 +1447,7 @@ static int gc5035_set_otp_config(struct gc5035 *gc5035)
 	if (!gc5035->otp_read || memcmp(gc5035->otp_id, otp_id, sizeof(otp_id))) {
 		dev_dbg(dev, "reading OTP configuration\n");
 
+		gc5035->otp_read = false;
 		memset(&gc5035->otp_regs, 0, sizeof(gc5035->otp_regs));
 		memset(&gc5035->dpc, 0, sizeof(gc5035->dpc));
 
@@ -1461,18 +1463,14 @@ static int gc5035_set_otp_config(struct gc5035 *gc5035)
 	}
 
 	ret = gc5035_otp_update(gc5035);
-	if (ret < 0)
-		return ret;
 
 out_otp_exit:
-	ret = gc5035_write_array(gc5035, gc5035_otp_exit_regs,
-				 ARRAY_SIZE(gc5035_otp_exit_regs));
-	if (ret) {
-		dev_err(dev, "failed to write otp exit reg\n");
-		return ret;
-	}
+	cleanup = gc5035_write_array(gc5035, gc5035_otp_exit_regs,
+				     ARRAY_SIZE(gc5035_otp_exit_regs));
+	if (cleanup)
+		dev_err(dev, "failed to exit OTP mode: %d\n", cleanup);
 
-	return ret;
+	return ret ?: cleanup;
 }
 
 static int gc5035_set_fmt(struct v4l2_subdev *sd,
