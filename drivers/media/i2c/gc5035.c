@@ -1606,19 +1606,19 @@ static int __gc5035_start_stream(struct gc5035 *gc5035)
 				GC5035_MODE_STREAMING);
 }
 
-static void __gc5035_stop_stream(struct gc5035 *gc5035)
+static int __gc5035_stop_stream(struct gc5035 *gc5035)
 {
 	int ret;
-	struct i2c_client *client = gc5035->client;
 
 	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
+	if (!ret)
+		ret = gc5035_write_reg(gc5035, GC5035_REG_CTRL_MODE,
+				       GC5035_MODE_SW_STANDBY);
 	if (ret)
-		dev_err(&client->dev, "failed to stop streaming!");
+		dev_err(&gc5035->client->dev, "failed to stop streaming: %d\n", ret);
 
-	if(gc5035_write_reg(gc5035, GC5035_REG_CTRL_MODE,
-				GC5035_MODE_SW_STANDBY))
-		dev_err(&client->dev, "failed to stop streaming");
 	gc5035_set_power(gc5035, 0);
+	return ret;
 }
 
 static int gc5035_s_stream(struct v4l2_subdev *sd, int on)
@@ -1642,11 +1642,12 @@ static int gc5035_s_stream(struct v4l2_subdev *sd, int on)
 		ret = __gc5035_start_stream(gc5035);
 		if (ret) {
 			dev_err(&client->dev, "start stream failed\n");
+			gc5035_set_power(gc5035, 0);
 			pm_runtime_put(&client->dev);
 			goto unlock_and_return;
 		}
 	} else {
-		__gc5035_stop_stream(gc5035);
+		ret = __gc5035_stop_stream(gc5035);
 		pm_runtime_put(&client->dev);
 	}
 
