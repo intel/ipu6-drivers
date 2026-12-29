@@ -1600,7 +1600,7 @@ static int __gc5035_start_stream(struct gc5035 *gc5035)
 	if (ret)
 		return ret;
 
-	gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
+	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
 	if (ret)
 		return ret;
 
