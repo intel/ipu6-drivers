@@ -29,6 +29,9 @@
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 5)
 #include "ipu6-dma.h"
 #endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#include "ipu6-mmu.h"
+#endif
 #include "ipu-psys.h"
 #include "ipu6-ppg.h"
 #include "ipu6-platform-regs.h"
@@ -195,12 +198,17 @@ void ipu_psys_setup_hw(struct ipu_psys *psys)
 		       base + IPU_REG_DMA_TOP_AB_GROUP1_BASE_ADDR +
 		       IPU_REG_DMA_TOP_AB_RING_ACCESS_OFFSET(r5));
 	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	psys_iommu0_ctrl = psys->adev->mmu->ipu6_mmu_hw[0].base +
+		IPU6_MMU_INFO_OFFSET;
+#else
 	psys_iommu0_ctrl = base +
 		psys->pdata->ipdata->hw_variant.mmu_hw[0].offset +
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0)
 		IPU_MMU_INFO_OFFSET;
 #else
 		IPU6_MMU_INFO_OFFSET;
+#endif
 #endif
 	writel(IPU_INFO_REQUEST_DESTINATION_IOSF, psys_iommu0_ctrl);
 
@@ -550,7 +558,12 @@ static void ipu_buttress_set_psys_ratio(struct ipu6_device *isp,
 					unsigned int psys_divisor,
 					unsigned int psys_qos_floor)
 {
-	struct ipu6_buttress_ctrl *ctrl = isp->psys->ctrl;
+	/*
+	 * const in newer kernels, but the IPU6 driver allocates this copy for
+	 * PSYS (devm_kmemdup() in ipu6_psys_init()), so it can be updated.
+	 */
+	struct ipu6_buttress_ctrl *ctrl =
+		(struct ipu6_buttress_ctrl *)isp->psys->ctrl;
 
 	mutex_lock(&isp->buttress.power_mutex);
 

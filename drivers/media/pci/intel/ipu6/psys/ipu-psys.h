@@ -130,7 +130,20 @@ enum ipu_device_buttress_psys_domain_pos {
 #define IPU_MAX_RESOURCES 128
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+/*
+ * Linux 7.4 merged IPU7 support into the IPU6 driver and turned hw_ver from an
+ * enum into a bitmask (e.g. MTL was 6 and is now BIT(3)).
+ */
+#define IPU6_VER_6		IPU_VERSION_6
+#define IPU6_VER_6SE		IPU_VERSION_6SE
+#define IPU6_VER_6EP		IPU_VERSION_6EP
+#define IPU6_VER_6EP_MTL	IPU_VERSION_6EP_MTL
+
+extern u8 ipu_ver;
+#else
 extern enum ipu6_version ipu_ver;
+#endif
 
 #endif
 /* Opaque structure. Do not access fields. */
