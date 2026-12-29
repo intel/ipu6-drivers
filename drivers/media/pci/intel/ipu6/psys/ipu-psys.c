@@ -100,7 +100,11 @@ static const struct bus_type ipu_psys_bus = {
 #define PKG_DIR_ENT_LEN_FOR_PSYS	2
 #define PKG_DIR_SIZE_MASK_FOR_PSYS	GENMASK(23, 0)
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+u8 ipu_ver;
+#else
 enum ipu6_version ipu_ver;
+#endif
 
 static u32 ipu6_cpd_pkg_dir_get_address(const u64 *pkg_dir, int pkg_dir_idx)
 {
@@ -2376,6 +2380,13 @@ static int ipu6_psys_probe(struct auxiliary_device *auxdev,
 	unsigned int minor;
 	int i, rval = -E2BIG;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	/* IPU7 and IPU8 now register the same auxiliary device name */
+	if (!(adev->isp->hw_ver & (IPU6_VER_6 | IPU6_VER_6SE | IPU6_VER_6EP |
+				   IPU6_VER_6EP_MTL)))
+		return -ENODEV;
+
+#endif
 	if (!adev->isp->bus_ready_to_probe)
 		return -EPROBE_DEFER;
 
