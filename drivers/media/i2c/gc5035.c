@@ -1802,18 +1802,21 @@ static int gc5035_set_analogue_gain(struct gc5035 *gc5035, u32 a_gain)
 	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
 	if (ret)
 		return ret;
-	ret |= gc5035_write_reg(gc5035,
-			GC5035_REG_ANALOG_GAIN, GC5035_AGC_Param[i][1]);
+	ret = gc5035_write_reg(gc5035, GC5035_REG_ANALOG_GAIN,
+			       GC5035_AGC_Param[i][1]);
+	if (ret)
+		return ret;
+
 	temp_gain = a_gain;
 	temp_gain = temp_gain * gc5035->Dgain_ratio / GC5035_AGC_Param[i][0];
 
-	ret |= gc5035_write_reg(gc5035,
-			GC5035_REG_DIGI_GAIN_H,
-			(temp_gain >> 8) & 0x0f);
-	ret |= gc5035_write_reg(gc5035,
-			GC5035_REG_DIGI_GAIN_L,
-			temp_gain & 0xfc);
-	return ret;
+	ret = gc5035_write_reg(gc5035, GC5035_REG_DIGI_GAIN_H,
+			       (temp_gain >> 8) & 0x0f);
+	if (ret)
+		return ret;
+
+	return gc5035_write_reg(gc5035, GC5035_REG_DIGI_GAIN_L,
+				temp_gain & 0xfc);
 }
 
 static int gc5035_set_vblank(struct gc5035 *gc5035, u32 val)
