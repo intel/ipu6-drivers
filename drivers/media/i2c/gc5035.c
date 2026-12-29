@@ -983,7 +983,8 @@ static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
 {
 	struct gc5035_power_ctrl* power = &gc5035->power;
 	acpi_handle handle = ACPI_HANDLE(&gc5035->client->dev);
-	struct acpi_handle_list dep_devices;
+	struct acpi_handle_list dep_devices = {};
+	struct acpi_device *ctrl_logic = NULL;
 	acpi_status status;
 	int i = 0;
 	struct acpi_buffer buffer = { ACPI_ALLOCATE_BUFFER, NULL };
@@ -993,12 +994,14 @@ static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
 	if (!acpi_has_method(handle, "_DEP"))
 		return;
 
-	/* Call _DEP method of OV13B */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
 	status = acpi_evaluate_reference(handle, "_DEP", NULL, &dep_devices);
-	if (ACPI_FAILURE(status)) {
-		acpi_handle_debug(handle, "Failed to evaluate _DEP.\n");
+	if (ACPI_FAILURE(status))
 		return;
-	}
+#else
+	if (!acpi_evaluate_reference(handle, "_DEP", NULL, &dep_devices))
+		return;
+#endif
 
 	/* Find INT3472 in _DEP */
 	for (i = 0; i < dep_devices.count; i++) {
@@ -1015,15 +1018,19 @@ static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
 		if (dep_device)
 			dep_hid = acpi_device_hid(dep_device);
 		if (dep_hid && strcmp("INT3472", dep_hid) == 0) {
-			power->ctrl_logic = dep_device;
+			ctrl_logic = dep_device;
 			break;
 		}
 	}
 
+#ifndef ACPI_MAX_HANDLES
+	acpi_handle_list_free(&dep_devices);
+#endif
+
 	/* If we got INT3472 acpi device, read which clock source we'll use */
-	if (power->ctrl_logic == NULL)
+	if (!ctrl_logic)
 		return;
-	status = acpi_evaluate_object(power->ctrl_logic->handle,
+	status = acpi_evaluate_object(ctrl_logic->handle,
 				      "CLDB", NULL, &buffer);
 	if (ACPI_FAILURE(status)) {
 		dev_warn(&gc5035->client->dev, "Read INT3472 CLDB failed");
@@ -1031,22 +1038,25 @@ static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
 	}
 
 	obj = buffer.pointer;
-	if (!obj)
-		dev_warn(&gc5035->client->dev, "INT3472 CLDB return NULL");
+	if (!obj) {
+		dev_warn(&gc5035->client->dev, "INT3472 CLDB returned NULL\n");
+		return;
+	}
 	if (obj->type != ACPI_TYPE_BUFFER) {
-		acpi_handle_err(power->ctrl_logic->handle,
+		acpi_handle_err(ctrl_logic->handle,
 				"CLDB object is not an ACPI buffer\n");
 		kfree(obj);
 		return;
 	}
 	if (obj->buffer.length < INT3472_CLDB_CLKSRC_INDEX + 1) {
-		acpi_handle_err(power->ctrl_logic->handle,
+		acpi_handle_err(ctrl_logic->handle,
 				"The CLDB buffer size is wrong\n");
 		kfree(obj);
 		return;
 	}
 
-	/* Get the clock source index */
+	/* Only use the clock DSM once its source index is known. */
+	power->ctrl_logic = ctrl_logic;
 	gc5035->power.clk_source_index =
 		obj->buffer.pointer[INT3472_CLDB_CLKSRC_INDEX];
 	kfree(obj);
@@ -1082,9 +1092,12 @@ static void gc5035_set_power(struct gc5035 *gc5035, int on)
 				.pointer = clock_args,
 			},
 		};
-		acpi_evaluate_dsm(power->ctrl_logic->handle,
-				  &clock_ctrl_guid, 0x00, 0x01,
-				  &clock_ctrl_args);
+		union acpi_object *result;
+
+		result = acpi_evaluate_dsm(power->ctrl_logic->handle,
+					   &clock_ctrl_guid, 0x00, 0x01,
+					   &clock_ctrl_args);
+		ACPI_FREE(result);
 	}
 
 	/* Set power pin and privacy LED pin */
