@@ -962,28 +962,13 @@ static u64 __maybe_unused gc5035_link_to_pixel_rate(u32 f_index)
 	return pixel_rate;
 }
 
-static struct gpio_desc* gc5035_get_gpio(struct gc5035 *gc5035,
-					  const char* name)
+static int gc5035_init_power_ctrl(struct gc5035 *gc5035)
 {
 	struct device *dev = &gc5035->client->dev;
-	struct gpio_desc* gpio;
-	int ret;
-
-	gpio = devm_gpiod_get(dev, name, GPIOD_OUT_HIGH);
-	ret = PTR_ERR_OR_ZERO(gpio);
-	if (ret < 0) {
-		gpio = NULL;
-		dev_warn(dev, "failed to get %s gpio: %d\n", name, ret);
-	}
-
-	return gpio;
-}
-
-static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
-{
-	struct gc5035_power_ctrl* power = &gc5035->power;
+	struct gc5035_power_ctrl *power = &gc5035->power;
 	acpi_handle handle = ACPI_HANDLE(&gc5035->client->dev);
-	struct acpi_handle_list dep_devices;
+	struct acpi_handle_list dep_devices = {};
+	struct acpi_device *ctrl_logic = NULL;
 	acpi_status status;
 	int i = 0;
 	struct acpi_buffer buffer = { ACPI_ALLOCATE_BUFFER, NULL };
@@ -991,14 +976,16 @@ static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
 
 	power->ctrl_logic = NULL;
 	if (!acpi_has_method(handle, "_DEP"))
-		return;
+		return 0;
 
-	/* Call _DEP method of OV13B */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
 	status = acpi_evaluate_reference(handle, "_DEP", NULL, &dep_devices);
-	if (ACPI_FAILURE(status)) {
-		acpi_handle_debug(handle, "Failed to evaluate _DEP.\n");
-		return;
-	}
+	if (ACPI_FAILURE(status))
+		return 0;
+#else
+	if (!acpi_evaluate_reference(handle, "_DEP", NULL, &dep_devices))
+		return 0;
+#endif
 
 	/* Find INT3472 in _DEP */
 	for (i = 0; i < dep_devices.count; i++) {
@@ -1015,47 +1002,62 @@ static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
 		if (dep_device)
 			dep_hid = acpi_device_hid(dep_device);
 		if (dep_hid && strcmp("INT3472", dep_hid) == 0) {
-			power->ctrl_logic = dep_device;
+			ctrl_logic = dep_device;
 			break;
 		}
 	}
 
+#ifndef ACPI_MAX_HANDLES
+	acpi_handle_list_free(&dep_devices);
+#endif
+
 	/* If we got INT3472 acpi device, read which clock source we'll use */
-	if (power->ctrl_logic == NULL)
-		return;
-	status = acpi_evaluate_object(power->ctrl_logic->handle,
+	if (!ctrl_logic)
+		return 0;
+	status = acpi_evaluate_object(ctrl_logic->handle,
 				      "CLDB", NULL, &buffer);
 	if (ACPI_FAILURE(status)) {
 		dev_warn(&gc5035->client->dev, "Read INT3472 CLDB failed");
-		return;
+		return 0;
 	}
 
 	obj = buffer.pointer;
-	if (!obj)
-		dev_warn(&gc5035->client->dev, "INT3472 CLDB return NULL");
+	if (!obj) {
+		dev_warn(&gc5035->client->dev, "INT3472 CLDB returned NULL\n");
+		return 0;
+	}
 	if (obj->type != ACPI_TYPE_BUFFER) {
-		acpi_handle_err(power->ctrl_logic->handle,
+		acpi_handle_err(ctrl_logic->handle,
 				"CLDB object is not an ACPI buffer\n");
 		kfree(obj);
-		return;
+		return 0;
 	}
 	if (obj->buffer.length < INT3472_CLDB_CLKSRC_INDEX + 1) {
-		acpi_handle_err(power->ctrl_logic->handle,
+		acpi_handle_err(ctrl_logic->handle,
 				"The CLDB buffer size is wrong\n");
 		kfree(obj);
-		return;
+		return 0;
 	}
 
-	/* Get the clock source index */
+	/* Only use the clock DSM once its source index is known. */
+	power->ctrl_logic = ctrl_logic;
 	gc5035->power.clk_source_index =
 		obj->buffer.pointer[INT3472_CLDB_CLKSRC_INDEX];
 	kfree(obj);
 
-	/* Get gpios mapped by INT3472 driver */
-	power->reset_gpio = gc5035_get_gpio(gc5035, "reset");
-	power->pwren_gpio = gc5035_get_gpio(gc5035, "pwren");
-	power->pled_gpio = gc5035_get_gpio(gc5035, "pled");
-	power->status = 0;
+	power->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+	if (IS_ERR(power->reset_gpio))
+		return PTR_ERR(power->reset_gpio);
+
+	power->pwren_gpio = devm_gpiod_get_optional(dev, "pwren", GPIOD_OUT_LOW);
+	if (IS_ERR(power->pwren_gpio))
+		return PTR_ERR(power->pwren_gpio);
+
+	power->pled_gpio = devm_gpiod_get_optional(dev, "pled", GPIOD_OUT_LOW);
+	if (IS_ERR(power->pled_gpio))
+		return PTR_ERR(power->pled_gpio);
+
+	return 0;
 }
 
 static void gc5035_set_power(struct gc5035 *gc5035, int on)
@@ -1082,9 +1084,12 @@ static void gc5035_set_power(struct gc5035 *gc5035, int on)
 				.pointer = clock_args,
 			},
 		};
-		acpi_evaluate_dsm(power->ctrl_logic->handle,
-				  &clock_ctrl_guid, 0x00, 0x01,
-				  &clock_ctrl_args);
+		union acpi_object *result;
+
+		result = acpi_evaluate_dsm(power->ctrl_logic->handle,
+					   &clock_ctrl_guid, 0x00, 0x01,
+					   &clock_ctrl_args);
+		ACPI_FREE(result);
 	}
 
 	/* Set power pin and privacy LED pin */
@@ -2079,9 +2084,6 @@ static int gc5035_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	gc5035->client = client;
-	gc5035_init_power_ctrl(gc5035);
-	gc5035_set_power(gc5035, 1);
-	
 	gc5035->cur_mode = &gc5035_modes[0];
 
 	ret = clk_set_rate(gc5035->mclk, freq);
@@ -2115,6 +2117,12 @@ static int gc5035_probe(struct i2c_client *client)
 		dev_err_probe(dev, ret, "Failed to initialize controls\n");
 		goto err_destroy_mutex;
 	}
+	ret = gc5035_init_power_ctrl(gc5035);
+	if (ret) {
+		dev_err_probe(dev, ret, "Failed to get power GPIOs\n");
+		goto err_free_handler;
+	}
+	gc5035_set_power(gc5035, 1);
 	ret = gc5035_runtime_resume(dev);
 	if (ret) {
 		dev_err_probe(dev, ret, "Failed to power on\n");
